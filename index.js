@@ -33,7 +33,7 @@ import userRoutes from "./routes/user.js";
 import courseRoutes from "./routes/course.js";
 import adminRoutes from "./routes/admin.js";
 import connectDb from "./database/db.js";
-import certificateRoutes from "../server/routes/certificateRoutes.js"
+import certificateRoutes from "./routes/certificateRoutes.js";
 
 //using routes
 app.use("/api", userRoutes);
@@ -41,7 +41,7 @@ app.use("/api", courseRoutes);
 app.use("/api", adminRoutes);
 app.use("/api/progress", progressRoutes);
 app.use("/api", adminRoutes);
-app.use("/api/certificate", certificateRoutes);
+app.use("/api", certificateRoutes)
 
 
 app.listen(PORT, () => {

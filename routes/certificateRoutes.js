@@ -1,4 +1,3 @@
-
 import express from "express";
 
 import {
@@ -7,9 +6,6 @@ import {
   verifyCertificate,
 } from "../controllers/certificate.js";
 import { isAuth } from "../middlewares/isAuth.js";
-
-// Import the same authentication middleware
-// used by your other working routes.
 
 const router = express.Router();
 
