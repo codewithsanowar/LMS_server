@@ -23,6 +23,8 @@ export const isAuth = async (req, res, next) => {
   }
 };
 
+
+
 export const isAdmin = (req, res, next) => {
     try {
         if (req.user.role !== "admin")

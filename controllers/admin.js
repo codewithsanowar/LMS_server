@@ -522,6 +522,9 @@ export const getSubscriptionDetails = TryCatch(
       });
     });
 
+
+
+
     const courseStats = Array.from(courseMap.values());
 
     console.log("Total users:", allUsers.length);

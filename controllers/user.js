@@ -12,6 +12,8 @@ const LOGIN_TOKEN_EXPIRY = "10d";
 const RESET_TOKEN_EXPIRY = "5m";
 const SALT_ROUNDS = 12;
 
+
+
 const normalizeEmail = (email) =>
   typeof email === "string" ? email.trim().toLowerCase() : "";
 
