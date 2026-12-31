@@ -34,7 +34,7 @@ const sendMail = async (email, subject, data) => {
             text-align: center;
         }
         h1 {
-            color: blue;
+            color: red;
         }
         p {
             margin-bottom: 20px;

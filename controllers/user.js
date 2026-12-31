@@ -10,304 +10,110 @@ import sendMail, {
 
 import TryCatch from "../middlewares/TryCatch.js";
 
-// ==========================================
-// CONFIGURATION
-// ==========================================
 
-const OTP_EXPIRY = "5m";
-const LOGIN_TOKEN_EXPIRY = "10d";
-const RESET_TOKEN_EXPIRY = "5m";
-const SALT_ROUNDS = 12;
-
-const normalizeEmail = (email) =>
-  typeof email === "string"
-    ? email.trim().toLowerCase()
-    : "";
-
-const isValidEmail = (email) =>
-  /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-
-const isValidPassword = (password) =>
-  typeof password === "string" && password.length >= 8;
-
-const getSafeUser = (user) => {
-  const safeUser = user.toObject();
-
-  delete safeUser.password;
-  delete safeUser.__v;
-
-  return safeUser;
-};
-
-const getSecret = (key) => {
-  const secret = process.env[key];
-
-  if (!secret) {
-    throw new Error(`Server configuration missing: ${key}`);
-  }
-
-  return secret;
-};
-
-// ==========================================
-// REGISTER USER
-// ==========================================
 
 export const register = TryCatch(async (req, res) => {
-  const startTime = Date.now();
+  const { email, name, password } = req.body;
 
-  const { name, password } = req.body || {};
-  const email = normalizeEmail(req.body?.email);
+  let user = await User.findOne({ email });
 
-  console.log("REGISTER: Request received");
-
-  if (
-    typeof name !== "string" ||
-    !name.trim() ||
-    !email ||
-    !password
-  ) {
+  if (user)
     return res.status(400).json({
-      message: "Name, email and password are required",
+      message: "User Already exists",
     });
-  }
 
-  if (!isValidEmail(email)) {
-    return res.status(400).json({
-      message: "Please enter a valid email address",
-    });
-  }
+  const hashPassword = await bcrypt.hash(password, 10);
 
-  if (!isValidPassword(password)) {
-    return res.status(400).json({
-      message: "Password must be at least 8 characters long",
-    });
-  }
+  user = {
+    name,
+    email,
+    password: hashPassword,
+  };
 
-  if (name.trim().length > 100) {
-    return res.status(400).json({
-      message: "Name cannot exceed 100 characters",
-    });
-  }
-
-  // Check database
-  console.log("REGISTER: Checking database");
-
-  const existingUser = await User.findOne({ email })
-    .maxTimeMS(5000)
-    .lean();
-
-  if (existingUser) {
-    return res.status(409).json({
-      message: "User already exists",
-    });
-  }
-
-  // Hash password
-  console.log("REGISTER: Hashing password");
-
-  const hashedPassword = await bcrypt.hash(
-    password,
-    SALT_ROUNDS
-  );
-
-  // Generate OTP
-  const otp = crypto
-    .randomInt(100000, 1000000)
-    .toString();
+  const otp = Math.floor(Math.random() * 1000000);
 
   const activationToken = jwt.sign(
     {
-      user: {
-        name: name.trim(),
-        email,
-        password: hashedPassword,
-      },
+      user,
       otp,
     },
-    getSecret("Activation_Secret"),
+    process.env.Activation_Secret,
     {
-      expiresIn: OTP_EXPIRY,
+      expiresIn: "5m",
     }
   );
 
-  // Send email
-  console.log("REGISTER: Sending OTP email");
+  const data = {
+    name,
+    otp,
+  };
 
-  try {
-    await sendMail(email, "CodeWithSanowar - OTP Verification", {
-      name: name.trim(),
-      otp,
-    });
-  } catch (error) {
-    console.error("REGISTER EMAIL ERROR:", error.message);
+  await sendMail(email, "E learning", data);
 
-    return res.status(503).json({
-      message: "Unable to send OTP email. Please try again later.",
-    });
-  }
-
-  console.log(
-    `REGISTER: Completed in ${Date.now() - startTime}ms`
-  );
-
-  return res.status(200).json({
-    message: "OTP sent to your email",
+  res.status(200).json({
+    message: "Otp send to your mail",
     activationToken,
   });
 });
 
-// ==========================================
-// VERIFY USER
-// ==========================================
-
 export const verifyUser = TryCatch(async (req, res) => {
-  const { otp, activationToken } = req.body || {};
+  const { otp, activationToken } = req.body;
 
-  if (!otp || !activationToken) {
+  const verify = jwt.verify(activationToken, process.env.Activation_Secret);
+
+  if (!verify)
     return res.status(400).json({
-      message: "OTP and activation token are required",
+      message: "Otp Expired",
     });
-  }
 
-  let decodedData;
-
-  try {
-    decodedData = jwt.verify(
-      activationToken,
-      getSecret("Activation_Secret")
-    );
-  } catch (error) {
+  if (verify.otp !== otp)
     return res.status(400).json({
-      message:
-        error.name === "TokenExpiredError"
-          ? "OTP expired. Please register again."
-          : "Invalid activation token",
-    });
-  }
-
-  if (String(decodedData.otp) !== String(otp).trim()) {
-    return res.status(400).json({
-      message: "Incorrect OTP",
-    });
-  }
-
-  const { name, email, password } = decodedData.user || {};
-
-  if (!name || !email || !password) {
-    return res.status(400).json({
-      message: "Invalid registration data",
-    });
-  }
-
-  const normalizedEmail = normalizeEmail(email);
-
-  const existingUser = await User.findOne({
-    email: normalizedEmail,
-  }).maxTimeMS(5000);
-
-  if (existingUser) {
-    return res.status(409).json({
-      message: "User already registered",
-    });
-  }
-
-  try {
-    const user = await User.create({
-      name,
-      email: normalizedEmail,
-      password,
+      message: "Wrong Otp",
     });
 
-    return res.status(201).json({
-      message: "User registered successfully",
-      user: getSafeUser(user),
-    });
-  } catch (error) {
-    // Handles simultaneous registration attempts when
-    // a unique email index exists in MongoDB.
-    if (error.code === 11000) {
-      return res.status(409).json({
-        message: "User already registered",
-      });
-    }
+  await User.create({
+    name: verify.user.name,
+    email: verify.user.email,
+    password: verify.user.password,
+  });
 
-    throw error;
-  }
+  res.json({
+    message: "User Registered",
+  });
 });
-
-// ==========================================
-// LOGIN USER
-// ==========================================
 
 export const loginUser = TryCatch(async (req, res) => {
-  const email = normalizeEmail(req.body?.email);
-  const { password } = req.body || {};
+  const { email, password } = req.body;
 
-  if (!email || !password) {
+  const user = await User.findOne({ email });
+
+  if (!user)
     return res.status(400).json({
-      message: "Email and password are required",
+      message: "No User with this email",
     });
-  }
 
-  const user = await User.findOne({ email })
-    .maxTimeMS(5000);
+  const mathPassword = await bcrypt.compare(password, user.password);
 
-  if (!user) {
-    return res.status(401).json({
-      message: "Invalid email or password",
+  if (!mathPassword)
+    return res.status(400).json({
+      message: "wrong Password",
     });
-  }
 
-  const matchPassword = await bcrypt.compare(
-    password,
-    user.password
-  );
+  const token = jwt.sign({ _id: user._id }, process.env.Jwt_Sec, {
+    expiresIn: "15d",
+  });
 
-  if (!matchPassword) {
-    return res.status(401).json({
-      message: "Invalid email or password",
-    });
-  }
-
-  const token = jwt.sign(
-    { _id: user._id },
-    getSecret("Jwt_Secret"),
-    {
-      expiresIn: LOGIN_TOKEN_EXPIRY,
-    }
-  );
-
-  return res.status(200).json({
+  res.json({
     message: `Welcome back ${user.name}`,
     token,
-    user: getSafeUser(user),
+    user,
   });
 });
 
-// ==========================================
-// MY PROFILE
-// ==========================================
-
 export const myProfile = TryCatch(async (req, res) => {
-  if (!req.user?._id) {
-    return res.status(401).json({
-      message: "Unauthorized",
-    });
-  }
+  const user = await User.findById(req.user._id);
 
-  const user = await User.findById(req.user._id)
-    .maxTimeMS(5000);
-
-  if (!user) {
-    return res.status(404).json({
-      message: "User not found",
-    });
-  }
-
-  return res.status(200).json({
-    user: getSafeUser(user),
-  });
+  res.json({ user });
 });
 
 // ==========================================
