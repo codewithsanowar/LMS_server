@@ -3,17 +3,26 @@ import { User } from "../models/User.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
-import sendMail, { sendForgotMail } from "../middlewares/sendMail.js";
+
+import sendMail, {
+  sendForgotMail,
+} from "../middlewares/sendMail.js";
+
 import TryCatch from "../middlewares/TryCatch.js";
 
-// Configuration
+// ==========================================
+// CONFIGURATION
+// ==========================================
+
 const OTP_EXPIRY = "5m";
 const LOGIN_TOKEN_EXPIRY = "10d";
 const RESET_TOKEN_EXPIRY = "5m";
 const SALT_ROUNDS = 12;
 
 const normalizeEmail = (email) =>
-  typeof email === "string" ? email.trim().toLowerCase() : "";
+  typeof email === "string"
+    ? email.trim().toLowerCase()
+    : "";
 
 const isValidEmail = (email) =>
   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -23,19 +32,41 @@ const isValidPassword = (password) =>
 
 const getSafeUser = (user) => {
   const safeUser = user.toObject();
+
   delete safeUser.password;
   delete safeUser.__v;
+
   return safeUser;
 };
 
-// ==============================
-// REGISTER USER
-// ==============================
-export const register = TryCatch(async (req, res) => {
-  const { name, password } = req.body;
-  const email = normalizeEmail(req.body.email);
+const getSecret = (key) => {
+  const secret = process.env[key];
 
-  if (!name?.trim() || !email || !password) {
+  if (!secret) {
+    throw new Error(`Server configuration missing: ${key}`);
+  }
+
+  return secret;
+};
+
+// ==========================================
+// REGISTER USER
+// ==========================================
+
+export const register = TryCatch(async (req, res) => {
+  const startTime = Date.now();
+
+  const { name, password } = req.body || {};
+  const email = normalizeEmail(req.body?.email);
+
+  console.log("REGISTER: Request received");
+
+  if (
+    typeof name !== "string" ||
+    !name.trim() ||
+    !email ||
+    !password
+  ) {
     return res.status(400).json({
       message: "Name, email and password are required",
     });
@@ -59,7 +90,12 @@ export const register = TryCatch(async (req, res) => {
     });
   }
 
-  const existingUser = await User.findOne({ email });
+  // Check database
+  console.log("REGISTER: Checking database");
+
+  const existingUser = await User.findOne({ email })
+    .maxTimeMS(5000)
+    .lean();
 
   if (existingUser) {
     return res.status(409).json({
@@ -67,10 +103,18 @@ export const register = TryCatch(async (req, res) => {
     });
   }
 
-  const hashedPassword = await bcrypt.hash(password, SALT_ROUNDS);
+  // Hash password
+  console.log("REGISTER: Hashing password");
 
-  // Generate a secure 6-digit OTP
-  const otp = crypto.randomInt(100000, 1000000).toString();
+  const hashedPassword = await bcrypt.hash(
+    password,
+    SALT_ROUNDS
+  );
+
+  // Generate OTP
+  const otp = crypto
+    .randomInt(100000, 1000000)
+    .toString();
 
   const activationToken = jwt.sign(
     {
@@ -81,16 +125,31 @@ export const register = TryCatch(async (req, res) => {
       },
       otp,
     },
-    process.env.Activation_Secret,
+    getSecret("Activation_Secret"),
     {
       expiresIn: OTP_EXPIRY,
     }
   );
 
-  await sendMail(email, "CodeWithSanowar", {
-    name: name.trim(),
-    otp,
-  });
+  // Send email
+  console.log("REGISTER: Sending OTP email");
+
+  try {
+    await sendMail(email, "CodeWithSanowar - OTP Verification", {
+      name: name.trim(),
+      otp,
+    });
+  } catch (error) {
+    console.error("REGISTER EMAIL ERROR:", error.message);
+
+    return res.status(503).json({
+      message: "Unable to send OTP email. Please try again later.",
+    });
+  }
+
+  console.log(
+    `REGISTER: Completed in ${Date.now() - startTime}ms`
+  );
 
   return res.status(200).json({
     message: "OTP sent to your email",
@@ -98,11 +157,12 @@ export const register = TryCatch(async (req, res) => {
   });
 });
 
-// ==============================
+// ==========================================
 // VERIFY USER
-// ==============================
+// ==========================================
+
 export const verifyUser = TryCatch(async (req, res) => {
-  const { otp, activationToken } = req.body;
+  const { otp, activationToken } = req.body || {};
 
   if (!otp || !activationToken) {
     return res.status(400).json({
@@ -115,7 +175,7 @@ export const verifyUser = TryCatch(async (req, res) => {
   try {
     decodedData = jwt.verify(
       activationToken,
-      process.env.Activation_Secret
+      getSecret("Activation_Secret")
     );
   } catch (error) {
     return res.status(400).json({
@@ -140,7 +200,11 @@ export const verifyUser = TryCatch(async (req, res) => {
     });
   }
 
-  const existingUser = await User.findOne({ email });
+  const normalizedEmail = normalizeEmail(email);
+
+  const existingUser = await User.findOne({
+    email: normalizedEmail,
+  }).maxTimeMS(5000);
 
   if (existingUser) {
     return res.status(409).json({
@@ -148,24 +212,37 @@ export const verifyUser = TryCatch(async (req, res) => {
     });
   }
 
-  const user = await User.create({
-    name,
-    email,
-    password,
-  });
+  try {
+    const user = await User.create({
+      name,
+      email: normalizedEmail,
+      password,
+    });
 
-  return res.status(201).json({
-    message: "User registered successfully",
-    user: getSafeUser(user),
-  });
+    return res.status(201).json({
+      message: "User registered successfully",
+      user: getSafeUser(user),
+    });
+  } catch (error) {
+    // Handles simultaneous registration attempts when
+    // a unique email index exists in MongoDB.
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "User already registered",
+      });
+    }
+
+    throw error;
+  }
 });
 
-// ==============================
+// ==========================================
 // LOGIN USER
-// ==============================
+// ==========================================
+
 export const loginUser = TryCatch(async (req, res) => {
-  const email = normalizeEmail(req.body.email);
-  const { password } = req.body;
+  const email = normalizeEmail(req.body?.email);
+  const { password } = req.body || {};
 
   if (!email || !password) {
     return res.status(400).json({
@@ -173,7 +250,8 @@ export const loginUser = TryCatch(async (req, res) => {
     });
   }
 
-  const user = await User.findOne({ email });
+  const user = await User.findOne({ email })
+    .maxTimeMS(5000);
 
   if (!user) {
     return res.status(401).json({
@@ -194,8 +272,10 @@ export const loginUser = TryCatch(async (req, res) => {
 
   const token = jwt.sign(
     { _id: user._id },
-    process.env.Jwt_Secret,
-    { expiresIn: LOGIN_TOKEN_EXPIRY }
+    getSecret("Jwt_Secret"),
+    {
+      expiresIn: LOGIN_TOKEN_EXPIRY,
+    }
   );
 
   return res.status(200).json({
@@ -205,9 +285,10 @@ export const loginUser = TryCatch(async (req, res) => {
   });
 });
 
-// ==============================
+// ==========================================
 // MY PROFILE
-// ==============================
+// ==========================================
+
 export const myProfile = TryCatch(async (req, res) => {
   if (!req.user?._id) {
     return res.status(401).json({
@@ -215,7 +296,8 @@ export const myProfile = TryCatch(async (req, res) => {
     });
   }
 
-  const user = await User.findById(req.user._id);
+  const user = await User.findById(req.user._id)
+    .maxTimeMS(5000);
 
   if (!user) {
     return res.status(404).json({
@@ -228,11 +310,12 @@ export const myProfile = TryCatch(async (req, res) => {
   });
 });
 
-// ==============================
+// ==========================================
 // FORGOT PASSWORD
-// ==============================
+// ==========================================
+
 export const forgotPassword = TryCatch(async (req, res) => {
-  const email = normalizeEmail(req.body.email);
+  const email = normalizeEmail(req.body?.email);
 
   if (!email || !isValidEmail(email)) {
     return res.status(400).json({
@@ -240,9 +323,10 @@ export const forgotPassword = TryCatch(async (req, res) => {
     });
   }
 
-  const user = await User.findOne({ email });
+  const user = await User.findOne({ email })
+    .maxTimeMS(5000);
 
-  // Do not reveal whether an account exists.
+  // Do not reveal whether the account exists.
   if (!user) {
     return res.status(200).json({
       message:
@@ -252,18 +336,30 @@ export const forgotPassword = TryCatch(async (req, res) => {
 
   const token = jwt.sign(
     { email: user.email },
-    process.env.Forgot_Secret,
-    { expiresIn: RESET_TOKEN_EXPIRY }
+    getSecret("Forgot_Secret"),
+    {
+      expiresIn: RESET_TOKEN_EXPIRY,
+    }
   );
 
-  const data = {
-    email: user.email,
-    token,
-  };
+  try {
+    await sendForgotMail(
+      "CodeWithSanowar - Reset Your Password",
+      {
+        email: user.email,
+        token,
+      }
+    );
+  } catch (error) {
+    console.error("FORGOT PASSWORD EMAIL ERROR:", error.message);
 
-  await sendForgotMail("CodeWithSanowar", data);
+    return res.status(503).json({
+      message: "Unable to send reset email. Please try again later.",
+    });
+  }
 
   user.resetPasswordExpire = Date.now() + 5 * 60 * 1000;
+
   await user.save();
 
   return res.status(200).json({
@@ -272,12 +368,13 @@ export const forgotPassword = TryCatch(async (req, res) => {
   });
 });
 
-// ==============================
+// ==========================================
 // RESET PASSWORD
-// ==============================
+// ==========================================
+
 export const resetPassword = TryCatch(async (req, res) => {
-  const { token } = req.query;
-  const { password } = req.body;
+  const { token } = req.query || {};
+  const { password } = req.body || {};
 
   if (!token) {
     return res.status(400).json({
@@ -296,7 +393,7 @@ export const resetPassword = TryCatch(async (req, res) => {
   try {
     decodedData = jwt.verify(
       token,
-      process.env.Forgot_Secret
+      getSecret("Forgot_Secret")
     );
   } catch (error) {
     return res.status(400).json({
@@ -309,7 +406,7 @@ export const resetPassword = TryCatch(async (req, res) => {
 
   const user = await User.findOne({
     email: normalizeEmail(decodedData.email),
-  });
+  }).maxTimeMS(5000);
 
   if (!user) {
     return res.status(404).json({
