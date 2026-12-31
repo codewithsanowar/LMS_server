@@ -4,10 +4,14 @@ const sendMail = async (email, subject, data) => {
   const transport = createTransport({
     host: "smtp.gmail.com",
     port: 465,
+    secure: true,
     auth: {
       user: process.env.Gmail,
-      pass: process.env.Password,
+      pass: process.env.Password, // Gmail App Password
     },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 10000,
   });
 
   const html = `<!DOCTYPE html>
