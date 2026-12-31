@@ -25,8 +25,10 @@ app.get("/", (req, res) => {
 app.use("/uploads", express.static("uploads"));
 
 // using mifflewares
-app.use(express.json());
+import cors from "cors";
+
 app.use(cors());
+app.use(express.json());
 
 app.use(express.urlencoded({ extended: true }));
 
