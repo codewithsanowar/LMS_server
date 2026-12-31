@@ -25,7 +25,6 @@ app.get("/", (req, res) => {
 app.use("/uploads", express.static("uploads"));
 
 // using mifflewares
-import cors from "cors";
 
 app.use(cors());
 app.use(express.json());
