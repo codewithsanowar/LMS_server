@@ -24,7 +24,12 @@ app.use("/uploads", express.static("uploads"));
 
 // using mifflewares
 app.use(express.json());
-app.use(cors());
+app.use(cors({
+  origin: [
+    "https://lms-fontend-592x-g8rwwfc75-sanowar-ali-s-projects.vercel.app",
+  ],
+  credentials: true,
+}));
 
 app.use(express.urlencoded({ extended: true }));
 
