@@ -1,7 +1,7 @@
 import express from "express";
 import dotenv from "dotenv";
 import Razorpay from "razorpay";
-import cors from "cors";
+import cors from "cors"
 
 import progressRoutes from "./routes/progress.js";
 
@@ -24,10 +24,10 @@ app.get("/", (req, res) => {
 
 app.use("/uploads", express.static("uploads"));
 
-// using mifflewares
-
 app.use(cors());
 app.use(express.json());
+
+
 
 app.use(express.urlencoded({ extended: true }));
 
@@ -38,13 +38,16 @@ import adminRoutes from "./routes/admin.js";
 import connectDb from "./database/db.js";
 import certificateRoutes from "./routes/certificateRoutes.js";
 
+
+
+
 //using routes
 app.use("/api", userRoutes);
 app.use("/api", courseRoutes);
 app.use("/api", adminRoutes);
 app.use("/api/progress", progressRoutes);
 app.use("/api", adminRoutes);
-app.use("/api", certificateRoutes)
+app.use("/api/certificate", certificateRoutes);
 
 
 app.listen(PORT, () => {
